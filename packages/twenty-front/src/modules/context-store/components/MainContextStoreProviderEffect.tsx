@@ -5,7 +5,6 @@ import { contextStoreCurrentViewIdComponentState } from '@/context-store/states/
 import { contextStoreCurrentViewTypeComponentState } from '@/context-store/states/contextStoreCurrentViewTypeComponentState';
 import { getPageType } from '@/context-store/utils/getPageType';
 import { getViewType } from '@/context-store/utils/getViewType';
-import { useSetLastVisitedObjectMetadataId } from '@/navigation/hooks/useSetLastVisitedObjectMetadataId';
 import { useSetLastVisitedViewForObjectMetadataNamePlural } from '@/navigation/hooks/useSetLastVisitedViewForObjectMetadataNamePlural';
 import { type EnrichedObjectMetadataItem } from '@/object-metadata/types/EnrichedObjectMetadataItem';
 import { useAtomComponentState } from '@/ui/utilities/state/jotai/hooks/useAtomComponentState';
@@ -32,9 +31,6 @@ export const MainContextStoreProviderEffect = ({
 }: MainContextStoreProviderEffectProps) => {
   const { setLastVisitedViewForObjectMetadataNamePlural } =
     useSetLastVisitedViewForObjectMetadataNamePlural();
-
-  const { setLastVisitedObjectMetadataId } =
-    useSetLastVisitedObjectMetadataId();
 
   const [contextStoreCurrentViewId, setContextStoreCurrentViewId] =
     useAtomComponentState(
@@ -79,15 +75,10 @@ export const MainContextStoreProviderEffect = ({
       objectNamePlural: objectMetadataItem.namePlural,
       viewId: viewId ?? '',
     });
-
-    setLastVisitedObjectMetadataId({
-      objectMetadataItemId: objectMetadataItem.id,
-    });
   }, [
     contextStoreCurrentObjectMetadataItemId,
     objectMetadataItem,
     setContextStoreCurrentObjectMetadataItemId,
-    setLastVisitedObjectMetadataId,
     setLastVisitedViewForObjectMetadataNamePlural,
     viewId,
   ]);

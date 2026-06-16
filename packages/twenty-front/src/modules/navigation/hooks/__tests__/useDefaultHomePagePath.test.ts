@@ -2,45 +2,75 @@ import { currentUserState } from '@/auth/states/currentUserState';
 import { currentUserWorkspaceState } from '@/auth/states/currentUserWorkspaceState';
 import { metadataStoreState } from '@/metadata-store/states/metadataStoreState';
 import { useDefaultHomePagePath } from '@/navigation/hooks/useDefaultHomePagePath';
-import { lastVisitedObjectMetadataItemIdState } from '@/navigation/states/lastVisitedObjectMetadataItemIdState';
+import { type EnrichedObjectMetadataItem } from '@/object-metadata/types/EnrichedObjectMetadataItem';
 import { AggregateOperations } from '@/object-record/record-table/constants/AggregateOperations';
 import { useSetAtomState } from '@/ui/utilities/state/jotai/hooks/useSetAtomState';
 import { jotaiStore } from '@/ui/utilities/state/jotai/jotaiStore';
 import { renderHook, waitFor } from '@testing-library/react';
 import { Provider as JotaiProvider } from 'jotai';
 import { createElement, useEffect, type ReactNode } from 'react';
-import { AppPath } from 'twenty-shared/types';
-import { isDefined } from 'twenty-shared/utils';
+import { AppPath, SettingsPath } from 'twenty-shared/types';
+import { getSettingsPath } from 'twenty-shared/utils';
 import {
+  type NavigationMenuItem,
+  NavigationMenuItemType,
   ViewOpenRecordIn,
   ViewType,
   ViewVisibility,
 } from '~/generated-metadata/graphql';
 import { mockedUserData } from '~/testing/mock-data/users';
-import { getTestEnrichedObjectMetadataItemsMock } from '~/testing/utils/getTestEnrichedObjectMetadataItemsMock';
 import { getMockObjectMetadataItemOrThrow } from '~/testing/utils/getMockObjectMetadataItemOrThrow';
-import { setTestViewsInMetadataStore } from '~/testing/utils/setTestViewsInMetadataStore';
+import { getTestEnrichedObjectMetadataItemsMock } from '~/testing/utils/getTestEnrichedObjectMetadataItemsMock';
 import { setTestObjectMetadataItemsInMetadataStore } from '~/testing/utils/setTestObjectMetadataItemsInMetadataStore';
+import { setTestViewsInMetadataStore } from '~/testing/utils/setTestViewsInMetadataStore';
 
 const Wrapper = ({ children }: { children: ReactNode }) =>
   createElement(JotaiProvider, { store: jotaiStore }, children);
+
+const buildObjectNavigationMenuItem = (
+  objectNameSingular: string,
+  position: number,
+): NavigationMenuItem => ({
+  __typename: 'NavigationMenuItem',
+  id: `navigation-menu-item-${objectNameSingular}`,
+  type: NavigationMenuItemType.OBJECT,
+  targetObjectMetadataId:
+    getMockObjectMetadataItemOrThrow(objectNameSingular).id,
+  position,
+  createdAt: '2024-01-01T00:00:00.000Z',
+  updatedAt: '2024-01-01T00:00:00.000Z',
+});
+
+const buildViewNavigationMenuItem = (
+  viewId: string,
+  position: number,
+): NavigationMenuItem => ({
+  __typename: 'NavigationMenuItem',
+  id: `navigation-menu-item-view-${viewId}`,
+  type: NavigationMenuItemType.VIEW,
+  viewId,
+  position,
+  createdAt: '2024-01-01T00:00:00.000Z',
+  updatedAt: '2024-01-01T00:00:00.000Z',
+});
 
 const renderHooks = ({
   withCurrentUser,
   withExistingView,
   withObjectMetadataLoaded = true,
-  withLastVisitedObjectNameSingular,
+  objectMetadataItems = getTestEnrichedObjectMetadataItemsMock(),
+  navigationMenuItems = [],
+  withNavigationMenuItemsLoaded = true,
 }: {
   withCurrentUser: boolean;
   withExistingView: boolean;
   withObjectMetadataLoaded?: boolean;
-  withLastVisitedObjectNameSingular?: string;
+  objectMetadataItems?: EnrichedObjectMetadataItem[];
+  navigationMenuItems?: NavigationMenuItem[];
+  withNavigationMenuItemsLoaded?: boolean;
 }) => {
   if (withObjectMetadataLoaded) {
-    setTestObjectMetadataItemsInMetadataStore(
-      jotaiStore,
-      getTestEnrichedObjectMetadataItemsMock(),
-    );
+    setTestObjectMetadataItemsInMetadataStore(jotaiStore, objectMetadataItems);
   } else {
     jotaiStore.set(metadataStoreState.atomFamily('objectMetadataItems'), {
       current: [],
@@ -49,12 +79,11 @@ const renderHooks = ({
     });
   }
 
-  jotaiStore.set(
-    lastVisitedObjectMetadataItemIdState.atom,
-    isDefined(withLastVisitedObjectNameSingular)
-      ? getMockObjectMetadataItemOrThrow(withLastVisitedObjectNameSingular).id
-      : null,
-  );
+  jotaiStore.set(metadataStoreState.atomFamily('navigationMenuItems'), {
+    current: navigationMenuItems,
+    draft: [],
+    status: withNavigationMenuItemsLoaded ? 'up-to-date' : 'empty',
+  });
 
   const { result } = renderHook(
     () => {
@@ -130,20 +159,28 @@ describe('useDefaultHomePagePath', () => {
       expect(result.current.defaultHomePagePath).toEqual(AppPath.SignInUp);
     });
   });
-  it('should return proper path when currentUser is defined', async () => {
+  // Regression for #21166: the home redirect must honor the order of the
+  // workspace navigation menu, not the alphabetically-first object. Here
+  // `person` comes after `company` alphabetically, but is first in the menu.
+  it('should redirect to the first object of the navigation menu', async () => {
     const { result } = renderHooks({
       withCurrentUser: true,
       withExistingView: false,
+      navigationMenuItems: [
+        buildObjectNavigationMenuItem('person', 0),
+        buildObjectNavigationMenuItem('company', 1),
+      ],
     });
 
     await waitFor(() => {
-      expect(result.current.defaultHomePagePath).toEqual('/objects/companies');
+      expect(result.current.defaultHomePagePath).toEqual('/objects/people');
     });
   });
-  it('should return proper path when currentUser is defined and view exists', async () => {
+  it('should honor the view of a VIEW navigation menu item', async () => {
     const { result } = renderHooks({
       withCurrentUser: true,
       withExistingView: true,
+      navigationMenuItems: [buildViewNavigationMenuItem('viewId', 0)],
     });
 
     await waitFor(() => {
@@ -152,17 +189,20 @@ describe('useDefaultHomePagePath', () => {
       );
     });
   });
-  // Regression for #21166: the home redirect must resolve to the last-visited
-  // object, not the alphabetically-first one, when a last-visited id is set.
-  it('should redirect to the last-visited object instead of the alphabetically-first one', async () => {
+  // With no object the user can read in the navigation menu there is no object
+  // home to land on, so we fall back to the profile settings page.
+  it('should redirect to profile settings when the menu has no readable object', async () => {
     const { result } = renderHooks({
       withCurrentUser: true,
       withExistingView: false,
-      withLastVisitedObjectNameSingular: 'person',
+      objectMetadataItems: [],
+      navigationMenuItems: [],
     });
 
     await waitFor(() => {
-      expect(result.current.defaultHomePagePath).toEqual('/objects/people');
+      expect(result.current.defaultHomePagePath).toEqual(
+        getSettingsPath(SettingsPath.ProfilePage),
+      );
     });
   });
   // Regression: during the post-login transition window object metadata may
@@ -173,6 +213,20 @@ describe('useDefaultHomePagePath', () => {
       withCurrentUser: true,
       withExistingView: false,
       withObjectMetadataLoaded: false,
+    });
+
+    await waitFor(() => {
+      expect(result.current.defaultHomePagePath).toEqual(AppPath.Index);
+    });
+  });
+  // Navigation menu items load after the minimal-metadata fast path, so the
+  // redirect must wait for them instead of falling back to the wrong object.
+  it('should defer to AppPath.Index when navigation menu items are not loaded yet', async () => {
+    const { result } = renderHooks({
+      withCurrentUser: true,
+      withExistingView: false,
+      navigationMenuItems: [buildObjectNavigationMenuItem('person', 0)],
+      withNavigationMenuItemsLoaded: false,
     });
 
     await waitFor(() => {

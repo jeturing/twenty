@@ -1,134 +1,78 @@
 import { currentUserState } from '@/auth/states/currentUserState';
-import { metadataStoreState } from '@/metadata-store/states/metadataStoreState';
-import { lastVisitedObjectMetadataItemIdState } from '@/navigation/states/lastVisitedObjectMetadataItemIdState';
-import { type ObjectPathInfo } from '@/navigation/types/ObjectPathInfo';
-import { useFilteredObjectMetadataItems } from '@/object-metadata/hooks/useFilteredObjectMetadataItems';
-import { filterReadableActiveObjectMetadataItems } from '@/object-metadata/utils/filterReadableActiveObjectMetadataItems';
+import { metadataStoreStatusFamilySelector } from '@/metadata-store/states/metadataStoreStatusFamilySelector';
+import { useSortedNavigationMenuItems } from '@/navigation-menu-item/display/hooks/useSortedNavigationMenuItems';
+import { getFirstObjectNavigationMenuItemLink } from '@/navigation/utils/getFirstObjectNavigationMenuItemLink';
+import { objectMetadataItemsSelector } from '@/object-metadata/states/objectMetadataItemsSelector';
 import { useObjectPermissions } from '@/object-record/hooks/useObjectPermissions';
-import { useAtomFamilyStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomFamilyStateValue';
+import { useAtomFamilySelectorValue } from '@/ui/utilities/state/jotai/hooks/useAtomFamilySelectorValue';
 import { useAtomStateValue } from '@/ui/utilities/state/jotai/hooks/useAtomStateValue';
 import { viewsSelector } from '@/views/states/selectors/viewsSelector';
-import isEmpty from 'lodash.isempty';
-import { useCallback, useMemo } from 'react';
+import { useMemo } from 'react';
 import { AppPath, SettingsPath } from 'twenty-shared/types';
-import { getAppPath, getSettingsPath, isDefined } from 'twenty-shared/utils';
+import { getSettingsPath, isDefined } from 'twenty-shared/utils';
 
 export const useDefaultHomePagePath = () => {
   const currentUser = useAtomStateValue(currentUserState);
-  const lastVisitedObjectMetadataItemId = useAtomStateValue(
-    lastVisitedObjectMetadataItemIdState,
-  );
   const { objectPermissionsByObjectMetadataId } = useObjectPermissions();
-  const metadataStore = useAtomFamilyStateValue(
-    metadataStoreState,
+
+  const objectMetadataItemsStatus = useAtomFamilySelectorValue(
+    metadataStoreStatusFamilySelector,
     'objectMetadataItems',
   );
-  const areObjectMetadataItemsLoaded = metadataStore.status === 'up-to-date';
-
-  const { activeObjectMetadataItems } = useFilteredObjectMetadataItems();
-
-  const readableNonSystemObjectMetadataItems = useMemo(
-    () =>
-      filterReadableActiveObjectMetadataItems(
-        activeObjectMetadataItems,
-        objectPermissionsByObjectMetadataId,
-      )
-        .filter((item) => !item.isSystem)
-        .sort((a, b) => a.nameSingular.localeCompare(b.nameSingular)),
-    [activeObjectMetadataItems, objectPermissionsByObjectMetadataId],
+  const navigationMenuItemsStatus = useAtomFamilySelectorValue(
+    metadataStoreStatusFamilySelector,
+    'navigationMenuItems',
   );
 
-  const getActiveObjectMetadataItemMatchingId = useCallback(
-    (objectMetadataId: string) => {
-      return readableNonSystemObjectMetadataItems.find(
-        (item) => item.id === objectMetadataId,
-      );
-    },
-    [readableNonSystemObjectMetadataItems],
-  );
-
+  const objectMetadataItems = useAtomStateValue(objectMetadataItemsSelector);
   const views = useAtomStateValue(viewsSelector);
+  const { workspaceNavigationMenuItemsSorted } = useSortedNavigationMenuItems();
 
-  const getFirstView = useCallback(
-    (objectMetadataItemId: string | undefined | null) => {
-      return views.find(
-        (view) => view.objectMetadataId === objectMetadataItemId,
-      );
-    },
-    [views],
+  const firstObjectNavigationMenuItemLink = useMemo(
+    () =>
+      getFirstObjectNavigationMenuItemLink({
+        workspaceNavigationMenuItemsSorted,
+        objectMetadataItems,
+        views,
+        objectPermissionsByObjectMetadataId,
+      }),
+    [
+      objectMetadataItems,
+      objectPermissionsByObjectMetadataId,
+      views,
+      workspaceNavigationMenuItemsSorted,
+    ],
   );
-
-  const firstObjectPathInfo = useMemo<ObjectPathInfo | null>(() => {
-    const [firstObjectMetadataItem] = readableNonSystemObjectMetadataItems;
-
-    if (!isDefined(firstObjectMetadataItem)) {
-      return null;
-    }
-
-    const view = getFirstView(firstObjectMetadataItem?.id);
-
-    return { objectMetadataItem: firstObjectMetadataItem, view };
-  }, [getFirstView, readableNonSystemObjectMetadataItems]);
-
-  const getDefaultObjectPathInfo = useCallback(() => {
-    const lastVisitedObjectMetadataItem = isDefined(
-      lastVisitedObjectMetadataItemId,
-    )
-      ? getActiveObjectMetadataItemMatchingId(lastVisitedObjectMetadataItemId)
-      : undefined;
-
-    if (isDefined(lastVisitedObjectMetadataItem)) {
-      return {
-        view: getFirstView(lastVisitedObjectMetadataItemId),
-        objectMetadataItem: lastVisitedObjectMetadataItem,
-      };
-    }
-
-    return firstObjectPathInfo;
-  }, [
-    firstObjectPathInfo,
-    getActiveObjectMetadataItemMatchingId,
-    getFirstView,
-    lastVisitedObjectMetadataItemId,
-  ]);
 
   const defaultHomePagePath = useMemo(() => {
     if (!isDefined(currentUser)) {
       return AppPath.SignInUp;
     }
 
-    if (isEmpty(readableNonSystemObjectMetadataItems)) {
-      // Object metadata may legitimately be empty for a user with no readable
-      // objects, in which case /settings/profile is the intended fallback.
-      // It can also be transiently empty during the post-login window before
-      // workspace metadata has finished loading. Defer to AppPath.Index in
-      // that case so the user isn't stranded on /settings/profile once
-      // metadata becomes available.
-      if (!areObjectMetadataItemsLoaded) {
-        return AppPath.Index;
-      }
-      return getSettingsPath(SettingsPath.ProfilePage);
+    // The navigation menu drives the redirect, and it is loaded after the
+    // minimal-metadata fast path. Stay on the index route until both object
+    // metadata and navigation menu items are loaded, otherwise the redirect
+    // would resolve against an incomplete menu.
+    const isMetadataLoaded =
+      objectMetadataItemsStatus === 'up-to-date' &&
+      navigationMenuItemsStatus === 'up-to-date';
+
+    if (!isMetadataLoaded) {
+      return AppPath.Index;
     }
 
-    const defaultObjectPathInfo = getDefaultObjectPathInfo();
-
-    if (!isDefined(defaultObjectPathInfo)) {
-      return AppPath.NotFound;
+    if (isDefined(firstObjectNavigationMenuItemLink)) {
+      return firstObjectNavigationMenuItemLink;
     }
 
-    const namePlural = defaultObjectPathInfo.objectMetadataItem?.namePlural;
-    const viewId = defaultObjectPathInfo.view?.id;
-
-    return getAppPath(
-      AppPath.RecordIndexPage,
-      { objectNamePlural: namePlural },
-      viewId ? { viewId } : undefined,
-    );
+    // No object the user can read is present in the navigation menu, so there
+    // is no object home to land on (e.g. a user with no readable objects).
+    return getSettingsPath(SettingsPath.ProfilePage);
   }, [
     currentUser,
-    getDefaultObjectPathInfo,
-    readableNonSystemObjectMetadataItems,
-    areObjectMetadataItemsLoaded,
+    objectMetadataItemsStatus,
+    navigationMenuItemsStatus,
+    firstObjectNavigationMenuItemLink,
   ]);
 
   return { defaultHomePagePath };
